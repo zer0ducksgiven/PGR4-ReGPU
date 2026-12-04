@@ -13,6 +13,18 @@ const TARGETS = [
   { key: "steerright", name: "Steer right", role: "A key or button (keyboard default D)" },
   { key: "throttle", name: "Throttle", role: "Right trigger" },
   { key: "brake", name: "Brake", role: "Left trigger" },
+  // Not on a 360 pad: the port drives the game with these (src/hooks/driver_inputs.cpp), from a wheel's devices only.
+  { key: "clutch", name: "Clutch", role: "A pedal (wheel, pedals or shifter): takes the drive away and lets the engine rev; cars only" },
+  { key: "handbrake", name: "Handbrake", role: "A lever or pedal, analog (wheel, pedals or shifter); leave unbound for the game's button" },
+  { group: "H-shifter (set the game to manual gears)" },
+  { key: "gear1", name: "1st gear", role: "A shifter position: moving the shifter there shifts to it; the paddles still work in between. Neutral is the clutch out" },
+  { key: "gear2", name: "2nd gear" },
+  { key: "gear3", name: "3rd gear" },
+  { key: "gear4", name: "4th gear" },
+  { key: "gear5", name: "5th gear" },
+  { key: "gear6", name: "6th gear" },
+  { key: "gear7", name: "7th gear" },
+  { key: "gearr", name: "Reverse" },
   { group: "Buttons" },
   { key: "a", name: "A", role: "Select in menus" },
   { key: "b", name: "B", role: "Back in menus" },
@@ -441,17 +453,90 @@ function drawForce(f) {
     ...[270, 360, 540, 720, 900, 1080, 1440, 2520].map((d) => option(d, d + "°", f.wheelRotation)))
   $("wheelReverse").classList.toggle("on", !!f.wheelReverse)
   $("wheelReverse").setAttribute("aria-checked", !!f.wheelReverse)
+  $("ffbPhysics").value = f.ffbPhysics ? "1" : "0"
+  $("carRotation").replaceChildren(option(0, "Whole wheel", f.carRotation),
+    ...[180, 270, 360, 450, 540, 720, 900, 1080].map((d) => option(d, d + "°", f.carRotation)))
+  $("carRotation").disabled = !f.steerLinear
+  $("steerLinear").value = f.steerLinear ? "1" : "0"
+  $("bikeRotation").replaceChildren(option(0, "As cars", f.bikeRotation),
+    ...[90, 120, 150, 180, 210, 240].map((d) => option(d, d + "°", f.bikeRotation)))
+  $("steerAnim").classList.toggle("on", !!f.steerAnim)
+  $("steerAnim").setAttribute("aria-checked", !!f.steerAnim)
+  drawFfbSliders(f.ffb || {}, !!f.ffbPhysics)
 }
 
-async function setForce(patch) {
+// Force feedback from the handling: each effect's strength in percent of its default (settings.ini ffb_<key>), the game
+// re-reads them within a second while it runs. Shown with the model on "From the handling".
+const ffbEffects = [
+  ["Handling (cars)"],
+  ["align", "Steering weight", "The front tyres' aligning torque: the weight that builds into a corner and goes light as the front reaches its grip limit and understeers."],
+  ["oversteer", "Oversteer pull", "The pull towards opposite lock as the rear steps out."],
+  ["follow", "Slide alignment", "In a slide, the spring towards the direction the car travels: quiet when you countersteer just right, resisting when you steer into the slide."],
+  ["Bikes"],
+  ["bike", "Bike centring", "A bike's pull to the centre, stiffening with speed and in corners."],
+  ["bumpstop", "Bump stop", "The stop where the steering ends (cars: 270° with the game's steering, the car steering rotation with linear; bikes: the bike steering rotation), as a share of your wheel's full force: it isn't turned down by the strength setting, so it holds firmly."],
+  ["Surface and contact"],
+  ["scrub", "Tyre scrub", "The vibration of tyres sliding past their grip."],
+  ["texture", "Kerbs and bumps", "The road under the tyres: kerbs, bumps and dips."],
+  ["impact", "Impacts", "The jolt of walls and contact with other cars."],
+  ["Wheel"],
+  ["damping", "Damping", "Resistance to turning the wheel quickly, rising with speed. More steadies a direct drive wheel."],
+  ["spring", "Low-speed centring", "The pull to the centre when parked or slow, and while the AI drives after the finish."],
+  ["Engine"],
+  ["engine", "Redline buzz", "A vibration from 85% of the redline, stronger and higher-pitched towards it."],
+  ["limiter", "Rev limiter", "The buzz and jolts of bouncing off the rev limiter."],
+  ["shift", "Gear change jolt", "The kick of each gear change."],
+  ["rumble", "Game's rumble", "The game's own rumble on top (off by default)."],
+]
+let ffbBuilt = false
+const ffbTimers = {}
+function drawFfbSliders(values, shown) {
+  const box = $("ffbSliders")
+  box.hidden = !shown
+  if (!ffbBuilt) {
+    ffbBuilt = true
+    for (const [key, name, tip] of ffbEffects) {
+      if (!name) { box.append(el("div", "ffb-group", key)); continue }
+      const row = el("label", "ffb-slider")
+      row.dataset.tip = tip
+      const range = el("input")
+      Object.assign(range, { type: "range", min: 0, max: 200, step: 5, id: "ffb-" + key })
+      const out = el("output", "", "")
+      range.oninput = () => {
+        out.textContent = range.value + "%"
+        row.classList.toggle("changed", +range.value !== (key === "rumble" ? 0 : 100))
+        clearTimeout(ffbTimers[key])
+        ffbTimers[key] = setTimeout(() => setForce({ ffb: { key, value: +range.value } }, true), 150)
+      }
+      row.append(el("span", "", name), range, out)
+      box.append(row)
+    }
+  }
+  for (const [key, name] of ffbEffects) {
+    if (!name) continue
+    const v = values[key] ?? (key === "rumble" ? 0 : 100)
+    const range = $("ffb-" + key)
+    if (document.activeElement !== range) range.value = v
+    range.nextSibling.textContent = range.value + "%"
+    range.parentElement.classList.toggle("changed", +range.value !== (key === "rumble" ? 0 : 100))
+  }
+}
+
+// live: the change reaches a running game (the strengths); else it waits for the next start.
+async function setForce(patch, live) {
   try {
     const r = await call("ffb", patch)
     drawForce(r.ffb)
-    $("running").hidden = !r.running
+    if (!live) $("running").hidden = !r.running
   } catch (e) { toast(e.message) }
 }
 for (const k of ["wheelStrength", "wheelSpring", "wheelRotation"]) $(k).onchange = (e) => setForce({ [k]: +e.target.value })
 $("wheelReverse").onclick = () => setForce({ wheelReverse: !$("wheelReverse").classList.contains("on") })
+$("ffbPhysics").onchange = (e) => setForce({ ffbPhysics: e.target.value === "1" })
+$("bikeRotation").onchange = (e) => setForce({ bikeRotation: +e.target.value }, true)
+$("steerAnim").onclick = () => setForce({ steerAnim: !$("steerAnim").classList.contains("on") })
+$("steerLinear").onchange = (e) => setForce({ steerLinear: e.target.value === "1" })
+$("carRotation").onchange = (e) => setForce({ carRotation: +e.target.value }, true)
 
 ;(async () => {
   try {

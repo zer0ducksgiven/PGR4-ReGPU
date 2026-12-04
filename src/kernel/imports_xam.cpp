@@ -894,6 +894,18 @@ GUEST_EXPORT(XamInputGetCapabilities)
         if (WheelFakeEnabled() || WheelHasForceFeedback())
             *GuestPtr<uint8_t>(caps + 3) = 1; // flags (big-endian): XINPUT_CAPS_FFB_SUPPORTED
     }
+    // What the game was told, for player 1: the first calls and every change (the wheel is found on its own thread,
+    // after the game may have asked).
+    if (ctx.r3.u32 == 0)
+    {
+        static std::atomic<uint32_t> calls{ 0 };
+        static std::atomic<uint32_t> lastAnswer{ ~0u };
+        const uint32_t answer = *GuestPtr<uint8_t>(caps + 1) << 8 | *GuestPtr<uint8_t>(caps + 3);
+        const uint32_t n = calls++;
+        if (n < 10 || lastAnswer.exchange(answer) != answer)
+            Log("xam: XamInputGetCapabilities(user 0) #%u: subtype %u, ffb %u (from %08X)", n, answer >> 8, answer & 0xFF,
+                uint32_t(ctx.lr));
+    }
     Return(ctx, X_ERROR_SUCCESS);
 }
 

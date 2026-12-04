@@ -12,7 +12,7 @@ namespace PGR4Launcher;
 public static class WheelBindings
 {
     public static readonly string[] Targets =
-        ["steer", "steerleft", "steerright", "throttle", "brake", "a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "up", "down", "left", "right", "lookleft", "lookright", "lookup", "lookdown"];
+        ["steer", "steerleft", "steerright", "throttle", "brake", "clutch", "handbrake", "gear1", "gear2", "gear3", "gear4", "gear5", "gear6", "gear7", "gearr", "a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "up", "down", "left", "right", "lookleft", "lookright", "lookup", "lookdown"];
 
     static string File => Path.Combine(Paths.User, "wheel_bindings.ini");
 

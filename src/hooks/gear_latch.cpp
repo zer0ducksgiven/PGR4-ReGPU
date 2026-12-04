@@ -18,6 +18,16 @@ PPC_FUNC_IMPL(__imp__sub_822DE628);
 PPC_FUNC_IMPL(__imp__sub_822F9D70);
 PPC_FUNC_IMPL(__imp__sub_822FB680);
 
+// hooks/telemetry.cpp
+extern std::atomic<uint32_t> g_padControls[4];
+void TelemetryStep(uint32_t gearbox, uint32_t car, uint32_t controls);
+void TelemetryBikeStep(uint32_t gearbox, uint32_t bike);
+void FfbBikeStep(uint32_t bike, uint32_t gearbox); // physics/ffb_model.cpp
+// physics/ffb_model.cpp
+void FfbPhysicsStep(uint32_t car, uint32_t controls);
+// hooks/driver_inputs.cpp: an H-shifter's press towards its gear (1 up, -1 down, 0 none).
+int ShifterPress(int current);
+
 namespace
 {
 // A held press: the guest address of its up byte (the down byte follows it).
@@ -86,6 +96,7 @@ PPC_FUNC(sub_822DC420)
     __imp__sub_822DC420(ctx, base);
     if (pad >= 4)
         return;
+    g_padControls[pad].store(controls, std::memory_order_relaxed); // which car each pad drives (telemetry, force feedback)
     NoteDriving();
     Latch(g_carHeld[pad], controls + 16);
 }
@@ -97,10 +108,20 @@ PPC_FUNC(sub_822DE628)
     const uint32_t gearbox = ctx.r3.u32;
     const uint32_t car = LoadBE32(gearbox + 36);
     const uint32_t controls = LoadBE32(car + 808);
+    // An H-shifter (player 1's car): the press towards its gear, made before this step takes presses.
+    if (controls && controls == g_padControls[0].load(std::memory_order_relaxed))
+        if (const int press = ShifterPress(*GuestPtr<int8_t>(gearbox + 30)))
+        {
+            *GuestPtr<uint8_t>(controls + 16) = press > 0;
+            *GuestPtr<uint8_t>(controls + 17) = press < 0;
+        }
     const bool pressed = *GuestPtr<uint8_t>(controls + 16) || *GuestPtr<uint8_t>(controls + 17);
     const bool taken = pressed && !*GuestPtr<uint8_t>(gearbox + 29);
     const int gear = *GuestPtr<int8_t>(gearbox + 30);
     __imp__sub_822DE628(ctx, base);
+    TelemetryStep(gearbox, car, controls);
+    if (controls && controls == g_padControls[0].load(std::memory_order_relaxed)) // the player's car
+        FfbPhysicsStep(car, controls);
     if (!taken)
         return;
     if (TraceShift())
@@ -126,9 +147,20 @@ PPC_FUNC(sub_822FB680)
 {
     const uint32_t gearbox = ctx.r3.u32;
     const uint32_t bike = LoadBE32(gearbox);
+    if (int32_t(LoadBE32(bike + 3904)) == 0) // an H-shifter on player 1's bike
+        if (const int press = ShifterPress(int32_t(LoadBE32(gearbox + 12))))
+        {
+            *GuestPtr<uint8_t>(bike + 3230) = press > 0;
+            *GuestPtr<uint8_t>(bike + 3231) = press < 0;
+        }
     const bool pressed = *GuestPtr<uint8_t>(bike + 3230) || *GuestPtr<uint8_t>(bike + 3231);
     const int gear = int32_t(LoadBE32(gearbox + 12));
     __imp__sub_822FB680(ctx, base);
+    if (int32_t(LoadBE32(bike + 3904)) == 0) // player 1's bike
+    {
+        TelemetryBikeStep(gearbox, bike);
+        FfbBikeStep(bike, gearbox);
+    }
     if (!pressed)
         return;
     if (TraceShift())

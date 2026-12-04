@@ -2,9 +2,13 @@
 // guest function), and the guest address of a bad memory access.
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <string>
+#include <thread>
 
 #include "kernel/imports.h"
 #include "kernel/thread.h"
@@ -164,6 +168,35 @@ LONG WINAPI OnWatchHit(EXCEPTION_POINTERS* info)
         info->ContextRecord->Dr6 = 0;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    // PGR4_WATCH_IGNORE=name,name: hits whose first frames name one of these aren't logged or counted.
+    static const std::string watchIgnore = getenv("PGR4_WATCH_IGNORE") ? getenv("PGR4_WATCH_IGNORE") : "";
+    if (!watchIgnore.empty())
+    {
+        CONTEXT context = *info->ContextRecord;
+        STACKFRAME64 frame{};
+        frame.AddrPC.Offset = context.Rip;
+        frame.AddrPC.Mode = AddrModeFlat;
+        frame.AddrFrame.Offset = context.Rbp;
+        frame.AddrFrame.Mode = AddrModeFlat;
+        frame.AddrStack.Offset = context.Rsp;
+        frame.AddrStack.Mode = AddrModeFlat;
+        char where[300];
+        for (int i = 0; i < 2 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), GetCurrentThread(), &frame, &context,
+                                     nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); i++)
+        {
+            Describe(frame.AddrPC.Offset, where, sizeof(where));
+            for (size_t start = 0; start < watchIgnore.size();)
+            {
+                const size_t comma = std::min(watchIgnore.find(',', start), watchIgnore.size());
+                if (comma > start && strstr(where, watchIgnore.substr(start, comma - start).c_str()))
+                {
+                    info->ContextRecord->Dr6 = 0;
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+                start = comma + 1;
+            }
+        }
+    }
     if (g_watchHits++ < watchLimit)
     {
         CONTEXT context = *info->ContextRecord;
@@ -254,6 +287,50 @@ void ArmWatchpoint(void* threadHandle)
     }
     SetThreadContext(threadHandle, &c);
     ResumeThread(threadHandle);
+}
+
+// A write watchpoint on a guest address known only at run time (4 bytes), on every thread of the process: armed
+// from a helper thread, since a thread can't set its own debug registers. The hits are logged as PGR4_WATCHW's are.
+void WatchGuestNow(uint32_t guest)
+{
+    static std::atomic<bool> armed{ false };
+    if (armed.exchange(true))
+        return;
+    AddVectoredExceptionHandler(1, OnWatchHit);
+    Log("watchpoint on guest %08X (all threads, from now)", guest);
+    std::thread([guest] {
+        const DWORD self = GetCurrentThreadId(), process = GetCurrentProcessId();
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE)
+            return;
+        THREADENTRY32 te{ sizeof(te) };
+        int n = 0;
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        {
+            if (te.th32OwnerProcessID != process || te.th32ThreadID == self)
+                continue;
+            HANDLE h = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+            if (!h)
+                continue;
+            if (SuspendThread(h) != DWORD(-1))
+            {
+                CONTEXT c{};
+                c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+                if (GetThreadContext(h, &c))
+                {
+                    c.Dr0 = uint64_t(g_base + guest);
+                    static const bool readsToo = getenv("PGR4_WATCHRW") != nullptr;
+                    c.Dr7 = (c.Dr7 & ~0xF0003ull) | 1 | ((readsToo ? 3ull : 1ull) << 16) | (3ull << 18); // L0, writes (or reads too), 4 bytes
+                    if (SetThreadContext(h, &c))
+                        n++;
+                }
+                ResumeThread(h);
+            }
+            CloseHandle(h);
+        }
+        CloseHandle(snap);
+        Log("watchpoint armed on %d threads", n);
+    }).detach();
 }
 
 // Host call stack of the calling thread (recompiled frames name the guest functions).

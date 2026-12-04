@@ -23,6 +23,15 @@
   .bind-left .panel:last-child { flex: 1; min-height: 0; }
   .ffb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: end; }
   .ffb-grid .field { margin-bottom: 8px; }
+  /* Each effect's strength (force feedback from the handling): name, slider, percent. */
+  .ffb-sliders { margin-top: 6px; }
+  .ffb-sliders .hint { margin: 2px 0 8px; }
+  .ffb-group { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; margin: 10px 0 4px; }
+  .ffb-slider { display: grid; grid-template-columns: 150px 1fr 46px; align-items: center; gap: 10px; padding: 3px 0; }
+  .ffb-slider > span:first-child { font-size: 13px; }
+  .ffb-slider input[type=range] { width: 100%; accent-color: var(--accent); }
+  .ffb-slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
+  .ffb-slider.changed output { color: var(--text); }
   .axis-row { display: grid; grid-template-columns: 58px 1fr 64px; align-items: center; gap: 10px; margin: 6px 0; font-size: 12.5px; color: var(--muted); }
   .axis-bar { position: relative; height: 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
   .axis-bar i { position: absolute; top: 0; bottom: 0; background: var(--accent-2); border-radius: 99px; }
@@ -82,7 +91,7 @@
           <span>Centring spring and damper</span>
           <select id="wheelSpring"></select>
         </label>
-        <label class="field" data-tip="The rotation your wheel is set to in its own software. The game was made for the Xbox 360 wheel's 270 degrees, so from this it scales your steering to match. Choose 'As set on the wheel' to use the wheel's range one to one (set 270 degrees in the wheel's software then).">
+        <label class="field" data-tip="The rotation your wheel is set to in its own software. The game was made for the Xbox 360 wheel's 270 degrees, so from this it scales your steering to match, and puts a bump stop where the steering ends (force feedback from the handling): at 270 degrees with the game's steering, at the car steering rotation with linear. Choose 'As set on the wheel' to use the wheel's range one to one (set 270 degrees in the wheel's software then).">
           <span>Wheel rotation</span>
           <select id="wheelRotation"></select>
         </label>
@@ -90,6 +99,36 @@
           <div><div class="toggle-title">Reverse steering force</div><div class="toggle-sub">If the wheel pulls the wrong way</div></div>
           <button class="switch" id="wheelReverse" role="switch"></button>
         </div>
+        <!-- Force feedback from the handling (src/physics/ffb_model.cpp, settings.ini's ffb_* keys). -->
+        <label class="field" data-tip="The game's own force feedback is its controller rumble played on the wheel. From the handling, the force comes from the car itself every physics step: the front tyres' grip, slides, the road, the engine. Applies when the game next starts.">
+          <span>Force feedback model</span>
+          <select id="ffbPhysics">
+            <option value="0">The game's own (rumble)</option>
+            <option value="1">From the handling</option>
+          </select>
+        </label>
+        <label class="field" data-tip="How much of your wheel's rotation steers a bike from lock to lock, with a bump stop there (force feedback from the handling). 'As cars' uses the wheel rotation above. Changes apply within a second.">
+          <span>Bike steering rotation</span>
+          <select id="bikeRotation"></select>
+        </label>
+        <div class="toggle-row" data-tip="The steering wheel in the car turns with yours, one to one, instead of with the car's front wheels (which the game turns less at speed and by itself in a slide). Applies when the game next starts.">
+          <div><div class="toggle-title">On-screen wheel follows yours</div><div class="toggle-sub">Turns with your wheel, one to one</div></div>
+          <button class="switch" id="steerAnim" role="switch"></button>
+        </div>
+        <label class="field" data-tip="The game's steering is made for the Xbox 360 wheel's 270 degrees: full input at 270, and it turns the front wheels less at speed, at a limited speed, and countersteers by itself in a slide. Linear: the front wheels turn with your wheel at a fixed ratio, full lock at the end of the car steering rotation, with nothing of the game's in between (cars only). Applies when the game next starts.">
+          <span>Steering</span>
+          <select id="steerLinear">
+            <option value="0">The game's (filtered, 270°)</option>
+            <option value="1">Linear (unfiltered)</option>
+          </select>
+        </label>
+        <label class="field" data-tip="With linear steering: how much of your wheel's rotation steers a car from lock to lock, with a bump stop there at full force (force feedback from the handling). 'Whole wheel' uses the rotation set in the wheel's software. The wheel rotation above must match the wheel's software for the degrees to be right. Changes apply within a second.">
+          <span>Car steering rotation</span>
+          <select id="carRotation"></select>
+        </label>
+      </div>
+      <div class="ffb-sliders" id="ffbSliders">
+        <p class="hint">Each effect's strength, against its default. The game picks changes up within a second, so you can tune while driving.</p>
       </div>
     </section>
     <section class="panel">
