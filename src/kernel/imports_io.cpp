@@ -321,11 +321,28 @@ uint32_t OpenFile(uint32_t handleOut, uint32_t access, uint32_t attributes, uint
             create = TRUNCATE_EXISTING;
             information = disposition == 0 ? 0 : 3;
         }
-        file->host = CreateFileW(host.c_str(), GENERIC_READ | (write || create != OPEN_EXISTING ? GENERIC_WRITE : 0),
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, create, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const DWORD hostAccess = GENERIC_READ | (write || create != OPEN_EXISTING ? GENERIC_WRITE : 0);
+        auto open = [&] {
+            return CreateFileW(host.c_str(), hostAccess, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, create,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+        };
+        file->host = open();
+        DWORD error = file->host == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+        // A save marked read-only on the PC (copied in from a disc or a backup, say) can't be written: Windows refuses
+        // with access denied, and the game says it cannot save. Saves have no read-only state on the console, so a
+        // writable mount's file loses the attribute.
+        if (error == ERROR_ACCESS_DENIED && (hostAccess & GENERIC_WRITE))
+            if (const DWORD attributes = GetFileAttributesW(host.c_str());
+                attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+                SetFileAttributesW(host.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY))
+            {
+                Log("vfs: %s was read-only; cleared it so the game can write it", host.string().c_str());
+                file->host = open();
+                error = file->host == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            }
         if (file->host == INVALID_HANDLE_VALUE)
         {
-            Log("vfs: CreateFile %s failed (%lu)", host.string().c_str(), GetLastError());
+            Log("vfs: CreateFile %s failed (%lu, attributes %08lX)", host.string().c_str(), error, GetFileAttributesW(host.c_str()));
             SetIoStatus(iosb, X_STATUS_ACCESS_DENIED, 0);
             return X_STATUS_ACCESS_DENIED;
         }
