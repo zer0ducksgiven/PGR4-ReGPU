@@ -45,6 +45,8 @@ Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Sh
 Source: "{#Payload}\build\rel\*"; DestDir: "{app}\build\rel"; Flags: ignoreversion
 Source: "{#Payload}\launcher\*"; DestDir: "{app}\launcher"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\scripts\*"; DestDir: "{app}"; Flags: ignoreversion
+; The licences that have to ship with it (build-installer.ps1 lists them)
+Source: "{#Payload}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 ; The helper and the Python that runs it (installed copy)
 Source: "{#Payload}\py\*"; DestDir: "{app}\py"; Flags: ignoreversion recursesubdirs
 ; The same Python and helper, staged for the wizard's disc and title update checks

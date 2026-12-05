@@ -4,7 +4,15 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $payload = Join-Path $PSScriptRoot "payload"
 Remove-Item -Recurse -Force $payload -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force "$payload\build\rel", "$payload\scripts", "$payload\py" | Out-Null
+New-Item -ItemType Directory -Force "$payload\build\rel", "$payload\scripts", "$payload\py", "$payload\licenses" | Out-Null
+
+# The licences of what pgr4.exe is built from, which have to travel with it: the port's, ReGPU's and ReXenon's (MIT),
+# the wheel device tables' (BSD 3-Clause, NOTICE-wheel.md) and SDL3's (zlib)
+Copy-Item "$root\LICENSE" "$payload\licenses\LICENSE.txt"
+Copy-Item "$root\NOTICE-wheel.md" "$payload\licenses\NOTICE-wheel.md"
+Copy-Item "$root\thirdparty\ReGPU\LICENSE" "$payload\licenses\ReGPU-LICENSE.txt"
+Copy-Item "$root\thirdparty\ReXenon\LICENSE.md" "$payload\licenses\ReXenon-LICENSE.md"
+Copy-Item "$root\thirdparty\sdl3\LICENSE.txt" "$payload\licenses\SDL3-LICENSE.txt"
 
 # The port: pgr4.exe and the DLLs beside it (not the test builds, symbols or build files)
 Copy-Item "$root\build\rel\pgr4.exe", "$root\build\rel\*.dll" "$payload\build\rel" -Force
@@ -29,8 +37,8 @@ Write-Host "Built: $PSScriptRoot\dist\PGR4-Setup-$Version.exe"
 $stage = Join-Path $env:TEMP "pgr4patch"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $stage | Out-Null
-Copy-Item "$payload\build", "$payload\launcher", "$payload\scripts\version.txt" $stage -Recurse
+Copy-Item "$payload\build", "$payload\launcher", "$payload\licenses", "$payload\scripts\version.txt" $stage -Recurse
 Remove-Item "$stage\build\rel\SDL3.dll"
-tar -a -cf "$PSScriptRoot\dist\PGR4-$Version-patch.zip" -C $stage build launcher version.txt
+tar -a -cf "$PSScriptRoot\dist\PGR4-$Version-patch.zip" -C $stage build launcher licenses version.txt
 if ($LASTEXITCODE -ne 0) { throw "tar failed with $LASTEXITCODE" }
 Write-Host "Built: $PSScriptRoot\dist\PGR4-$Version-patch.zip"
