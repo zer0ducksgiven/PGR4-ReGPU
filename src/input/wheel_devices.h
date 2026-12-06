@@ -27,7 +27,9 @@ struct WheelModel
     int axes;
     int throttle, brake, clutch; // on the wheel, for pedals that plug into it
     Buttons buttons;
-    int shifterReverse; // the Logitech Driving Force Shifter on the wheel (gears 1-6 on buttons 12-17), or -1
+    // An H-shifter on the wheel: the button of gear 1 (the others follow), how many gears, reverse's button; -1 none.
+    // The Logitech Driving Force Shifter on a G29/G920/G923: 1-6 on 12-17; the G25's own: 1-6 on 8-13, reverse 14.
+    int shifterFirst, shifterGears, shifterReverse;
 };
 
 // Logitech: pedals on axes 1-3 that rest at the maximum. The PlayStation layout (G29, G923 for PlayStation): cross,
@@ -36,24 +38,28 @@ struct WheelModel
 // Y, throttle Rz, clutch slider, the paddles on 0 and 1, only with the axis count the map was made for.
 constexpr Buttons kPlayStation = { 0, 2, 1, 3, 5, 4, 8, 9, 11, 10 };
 constexpr Buttons kXbox = { 0, 1, 2, 3, 5, 4, 7, 6, 9, 8 };
-constexpr Buttons kLogitechOlder = { 0, 1, 2, 3, 5, 4, 8, 9, 11, 10 }; // G25, G27, Driving Force GT
+constexpr Buttons kLogitechOlder = { 0, 1, 2, 3, 5, 4, 8, 9, 11, 10 }; // Driving Force GT
+// The G25 (and G27): the shifter's four black buttons 0-3, the paddles 4 (right) and 5 (left), the wheel's two buttons
+// 6 and 7, the H-shifter's gears 8-14 (so nothing there by default: Back and Start on 8 and 9 made 1st gear hold Back
+// and 2nd pause the game), the red buttons 15-18. Pedals on axes 1 (throttle), 2 (brake) and 4 (clutch), from a G25.
+constexpr Buttons kG25 = { 0, 1, 2, 3, 5, 4, 6, 7, -1, -1 };
 inline constexpr WheelModel kWheels[] = {
-    { 0x046D, 0xC24F, "Logitech G29", 0, 1, 2, 3, kPlayStation, 18 },
-    { 0x046D, 0xC266, "Logitech G923", 0, 1, 2, 3, kPlayStation, 18 },
-    { 0x046D, 0xC267, "Logitech G923", 0, 1, 2, 3, kPlayStation, 18 },
-    { 0x046D, 0xC262, "Logitech G920", 0, 1, 2, 3, kXbox, 11 },
-    { 0x046D, 0xC26E, "Logitech G923 (Xbox)", 0, 1, 2, 3, kXbox, 11 },
-    { 0x046D, 0xC26D, "Logitech G923 (Xbox)", 0, 1, 2, 3, kXbox, 11 },
-    { 0x046D, 0xC29A, "Logitech Driving Force GT", 0, 1, 2, 3, kLogitechOlder, -1 },
-    { 0x046D, 0xC29B, "Logitech G27", 0, 1, 2, 3, kLogitechOlder, -1 },
-    { 0x046D, 0xC299, "Logitech G25", 0, 1, 2, 3, kLogitechOlder, -1 },
-    { 0x044F, 0xB67F, "Thrustmaster TMX", 4, 2, 1, 3, { 4, 8, 2, 9, 0, 1, 6, 7, 5, 10 }, -1 },
-    { 0x044F, 0xB669, "Thrustmaster TX", 4, 2, 1, 3, { 4, 8, 2, 9, 0, 1, 3, 5, -1, -1 }, -1 },
-    { 0x044F, 0xB692, "Thrustmaster TS-XW", 4, 2, 1, 3, { 12, 8, 2, 9, 0, 1, 6, 7, -1, -1 }, -1 },
-    { 0x044F, 0xB689, "Thrustmaster TS-PC Racer", 4, 2, 1, 3, { 12, 8, 2, 9, 0, 1, 6, 7, -1, -1 }, -1 },
-    { 0x044F, 0xB66E, "Thrustmaster T300 RS", 4, 2, 1, 3, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1 },
-    { 0x044F, 0xB677, "Thrustmaster T150", 4, 2, 1, 3, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1 },
-    { 0x044F, 0xB684, "Thrustmaster T-GT", 8, 5, 1, 6, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1 },
+    { 0x046D, 0xC24F, "Logitech G29", 0, 1, 2, 3, kPlayStation, 12, 6, 18 },
+    { 0x046D, 0xC266, "Logitech G923", 0, 1, 2, 3, kPlayStation, 12, 6, 18 },
+    { 0x046D, 0xC267, "Logitech G923", 0, 1, 2, 3, kPlayStation, 12, 6, 18 },
+    { 0x046D, 0xC262, "Logitech G920", 0, 1, 2, 3, kXbox, 12, 6, 11 },
+    { 0x046D, 0xC26E, "Logitech G923 (Xbox)", 0, 1, 2, 3, kXbox, 12, 6, 11 },
+    { 0x046D, 0xC26D, "Logitech G923 (Xbox)", 0, 1, 2, 3, kXbox, 12, 6, 11 },
+    { 0x046D, 0xC29A, "Logitech Driving Force GT", 0, 1, 2, 3, kLogitechOlder, -1, 0, -1 },
+    { 0x046D, 0xC29B, "Logitech G27", 0, 1, 2, 3, kG25, -1, 0, -1 },
+    { 0x046D, 0xC299, "Logitech G25", 0, 1, 2, 4, kG25, 8, 6, 14 },
+    { 0x044F, 0xB67F, "Thrustmaster TMX", 4, 2, 1, 3, { 4, 8, 2, 9, 0, 1, 6, 7, 5, 10 }, -1, 0, -1 },
+    { 0x044F, 0xB669, "Thrustmaster TX", 4, 2, 1, 3, { 4, 8, 2, 9, 0, 1, 3, 5, -1, -1 }, -1, 0, -1 },
+    { 0x044F, 0xB692, "Thrustmaster TS-XW", 4, 2, 1, 3, { 12, 8, 2, 9, 0, 1, 6, 7, -1, -1 }, -1, 0, -1 },
+    { 0x044F, 0xB689, "Thrustmaster TS-PC Racer", 4, 2, 1, 3, { 12, 8, 2, 9, 0, 1, 6, 7, -1, -1 }, -1, 0, -1 },
+    { 0x044F, 0xB66E, "Thrustmaster T300 RS", 4, 2, 1, 3, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1, 0, -1 },
+    { 0x044F, 0xB677, "Thrustmaster T150", 4, 2, 1, 3, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1, 0, -1 },
+    { 0x044F, 0xB684, "Thrustmaster T-GT", 8, 5, 1, 6, { 5, 4, 3, 2, 0, 1, 6, 7, 10, 11 }, -1, 0, -1 },
 };
 
 inline const WheelModel* FindWheel(uint16_t vid, uint16_t pid, int axes)

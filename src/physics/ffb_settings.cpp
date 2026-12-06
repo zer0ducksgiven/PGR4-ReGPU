@@ -145,6 +145,16 @@ bool FfbSettingSteerLinear()
     return on;
 }
 
+bool FfbSettingShifterClutch()
+{
+    static const bool on = [] {
+        if (const char* v = getenv("PGR4_SHIFTER_CLUTCH"); v && *v)
+            return strcmp(v, "1") == 0;
+        return IniValue(IniText(), "shifter_clutch") == "1";
+    }();
+    return on;
+}
+
 bool FfbSettingSteerAnim()
 {
     static const bool on = [] {

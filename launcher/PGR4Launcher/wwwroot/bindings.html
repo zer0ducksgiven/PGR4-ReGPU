@@ -122,6 +122,10 @@
             <option value="1">Linear (unfiltered)</option>
           </select>
         </label>
+        <div class="toggle-row" data-tip="With an H-shifter and a clutch pedal bound: a gear goes in only with the clutch pressed (past halfway). Moving the lever without it leaves the car in neutral until you press the clutch. Off: the lever shifts by itself. Applies when the game next starts.">
+          <div><div class="toggle-title">Clutch to shift</div><div class="toggle-sub">H-shifter gears need the clutch</div></div>
+          <button class="switch" id="shifterClutch" role="switch"></button>
+        </div>
         <label class="field" data-tip="With linear steering: how much of your wheel's rotation steers a car from lock to lock, with a bump stop there at full force (force feedback from the handling). 'Whole wheel' uses the rotation set in the wheel's software. The wheel rotation above must match the wheel's software for the degrees to be right. Changes apply within a second.">
           <span>Car steering rotation</span>
           <select id="carRotation"></select>

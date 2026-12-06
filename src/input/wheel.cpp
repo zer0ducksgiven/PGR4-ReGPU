@@ -357,10 +357,19 @@ void LoadBindings()
                 continue;
             Source src;
             src.guid = item.substr(0, slash);
-            if (src.guid == "keyboard" || src.guid == "pad") // the keyboard and the controller: kernel/imports_xam.cpp reads those
+            // The keyboard and the controller: kernel/imports_xam.cpp reads those for the pad's inputs. The inputs a pad
+            // doesn't have (clutch, handbrake, gears) take keys here ("keyboard/k<virtual key>", 0 or 1).
+            if (src.guid == "pad" || (src.guid == "keyboard" && t < kClutch))
                 continue;
             src.kind = item[slash + 1];
             src.index = atoi(item.c_str() + slash + 2);
+            if (src.guid == "keyboard")
+            {
+                if (src.kind != 'k')
+                    continue;
+                g_bindings[t].push_back(src);
+                continue;
+            }
             if (src.kind == 'd')
             {
                 if (t != kThrottle && t != kBrake)
@@ -412,8 +421,12 @@ const Device* DeviceOf(Driver& d, const std::string& guid)
 
 // A source's value: an axis from its centre (-1 to 1, steering) or from its rest (0 to 1, pedals),
 // a button or hat direction 0 or 1.
+bool Focused();
+
 float Value(Driver& d, const Source& s, bool centred)
 {
+    if (s.guid == "keyboard") // a key, only while the game is in front
+        return s.index > 0 && s.index < 256 && Focused() && (GetAsyncKeyState(s.index) & 0x8000) ? 1.0f : 0.0f;
     if (s.kind == 'd')
     {
         Axis gas, brake;
@@ -491,8 +504,8 @@ void KnownExtras(Driver& d, WheelInput& in)
         if (held(*s, s->aux->down))
             in.buttons |= XINPUT_GAMEPAD_LEFT_SHOULDER;
     }
-    else if (w && w->model && w->model->shifterReverse >= 0 && w->buttons > 17)
-        gearsDev = w, first = 12, gears = 6, reverse = w->model->shifterReverse;
+    else if (w && w->model && w->model->shifterFirst >= 0 && w->buttons > w->model->shifterReverse)
+        gearsDev = w, first = w->model->shifterFirst, gears = w->model->shifterGears, reverse = w->model->shifterReverse;
     if (!gearsDev)
         return;
     in.shifterBound = true;
@@ -571,8 +584,17 @@ void ReadInput(Driver& d)
             std::copy(std::begin(list), std::end(list), known);
         }
         const bool isT598 = w.vid == 0x044F && w.pid == 0xB696;
+        // A wheel button bound to anything does only that: no default pad button as well (a G25's 2nd gear on button 9
+        // was also Start, and paused the game).
+        auto boundElsewhere = [&](int button) {
+            for (const auto& list : g_bindings)
+                for (const Source& s : list)
+                    if (s.kind == 'b' && s.index == button && SameDevice(s.guid, w.guid))
+                        return true;
+            return false;
+        };
         for (const Button& b : w.model ? std::span<const Button>(known) : isT598 ? std::span<const Button>(t598) : std::span<const Button>(generic))
-            if (b.sdl >= 0 && b.sdl < w.buttons && SDL_GetJoystickButton(w.joystick, b.sdl))
+            if (b.sdl >= 0 && b.sdl < w.buttons && SDL_GetJoystickButton(w.joystick, b.sdl) && !boundElsewhere(b.sdl))
                 in.buttons |= b.pad;
         if (w.hats)
         {

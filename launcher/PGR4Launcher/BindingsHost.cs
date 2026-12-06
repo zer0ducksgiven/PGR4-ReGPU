@@ -73,7 +73,7 @@ public sealed class BindingsHost
         return new { devices = Devices(), bindings = map, names, running = Game.Running, ffb = Force(GameSettings.Load()) };
     }
 
-    static object Force(GameSettings s) => new { s.WheelStrength, s.WheelSpring, s.WheelRotation, s.WheelReverse, s.FfbPhysics, s.SteerAnim, s.SteerLinear, s.CarRotation, s.BikeRotation, s.Ffb };
+    static object Force(GameSettings s) => new { s.WheelStrength, s.WheelSpring, s.WheelRotation, s.WheelReverse, s.FfbPhysics, s.SteerAnim, s.SteerLinear, s.ShifterClutch, s.CarRotation, s.BikeRotation, s.Ffb };
 
     // Force feedback settings live in settings.ini with the rest; the main page reloads them when it's shown.
     static object SetForce(JsonNode? a)
@@ -86,6 +86,7 @@ public sealed class BindingsHost
         if (a?["ffbPhysics"] is { } fp) s.FfbPhysics = fp.GetValue<bool>();
         if (a?["steerAnim"] is { } sa) s.SteerAnim = sa.GetValue<bool>();
         if (a?["steerLinear"] is { } sl) s.SteerLinear = sl.GetValue<bool>();
+        if (a?["shifterClutch"] is { } sc) s.ShifterClutch = sc.GetValue<bool>();
         if (a?["carRotation"] is { } cr) s.CarRotation = Math.Clamp(cr.GetValue<int>(), 0, 3600);
         if (a?["bikeRotation"] is { } br) s.BikeRotation = Math.Clamp(br.GetValue<int>(), 0, 3600);
         // One effect's strength: { ffb: { key, value } }.

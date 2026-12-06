@@ -458,6 +458,8 @@ function drawForce(f) {
     ...[180, 270, 360, 450, 540, 720, 900, 1080].map((d) => option(d, d + "°", f.carRotation)))
   $("carRotation").disabled = !f.steerLinear
   $("steerLinear").value = f.steerLinear ? "1" : "0"
+  $("shifterClutch").classList.toggle("on", !!f.shifterClutch)
+  $("shifterClutch").setAttribute("aria-checked", !!f.shifterClutch)
   $("bikeRotation").replaceChildren(option(0, "As cars", f.bikeRotation),
     ...[90, 120, 150, 180, 210, 240].map((d) => option(d, d + "°", f.bikeRotation)))
   $("steerAnim").classList.toggle("on", !!f.steerAnim)
@@ -535,6 +537,7 @@ $("wheelReverse").onclick = () => setForce({ wheelReverse: !$("wheelReverse").cl
 $("ffbPhysics").onchange = (e) => setForce({ ffbPhysics: e.target.value === "1" })
 $("bikeRotation").onchange = (e) => setForce({ bikeRotation: +e.target.value }, true)
 $("steerAnim").onclick = () => setForce({ steerAnim: !$("steerAnim").classList.contains("on") })
+$("shifterClutch").onclick = () => setForce({ shifterClutch: !$("shifterClutch").classList.contains("on") })
 $("steerLinear").onchange = (e) => setForce({ steerLinear: e.target.value === "1" })
 $("carRotation").onchange = (e) => setForce({ carRotation: +e.target.value }, true)
 
