@@ -63,7 +63,7 @@ public sealed class GameSettings
     // Force feedback from the handling (src/physics/ffb_settings.h): on or the game's own, the on-screen steering wheel
     // following the player's, and each effect's strength in percent of its default (0-200; the game re-reads them
     // within a second, while it runs). FfbKeys in the order the wheel page shows them.
-    public bool FfbPhysics { get; set; }
+    public bool FfbPhysics { get; set; } = true; // ffb_model: from the handling (default) or the game's own rumble
     public bool SteerAnim { get; set; }
     public bool ShifterClutch { get; set; } // the H-shifter's gears go in only with the clutch pressed
     public bool SteerLinear { get; set; } // the front wheels turn with the input at a fixed ratio (src/hooks/steering_linear.cpp)
@@ -77,7 +77,7 @@ public sealed class GameSettings
     public int RenderScale { get; set; } = 100;
     public int Sharpening { get; set; }
 
-    static readonly string[] Known = ["profile", "resolution", "aspect", "fullscreen", "vsync", "max_fps", "msaa", "enhance", "skip_intro", "low_performance", "thread_pinning", "language", "anisotropy", "hide_shader_overlay", "upscaler", "upscale_quality", "sharpness", "wheel_strength", "wheel_spring", "wheel_reverse", "wheel_rotation", "ffb_mode", "steer_anim", "steer_linear", "shifter_clutch", "car_rotation", "bike_rotation", .. FfbKeys.Select(k => "ffb_" + k)];
+    static readonly string[] Known = ["profile", "resolution", "aspect", "fullscreen", "vsync", "max_fps", "msaa", "enhance", "skip_intro", "low_performance", "thread_pinning", "language", "anisotropy", "hide_shader_overlay", "upscaler", "upscale_quality", "sharpness", "wheel_strength", "wheel_spring", "wheel_reverse", "wheel_rotation", "ffb_mode", "ffb_model", "steer_anim", "steer_linear", "shifter_clutch", "car_rotation", "bike_rotation", .. FfbKeys.Select(k => "ffb_" + k)];
     // upscale_quality's presets (src/settings.cpp SceneScale): native, 1.5x, 1.7x, 2x and 3x per axis.
     static readonly int[] QualityScale = [100, 67, 59, 50, 33];
 
@@ -95,7 +95,8 @@ public sealed class GameSettings
                 case "wheel_spring": s.WheelSpring = int.TryParse(v, out var wp) ? wp : 50; break;
                 case "wheel_reverse": s.WheelReverse = v == "1"; break;
                 case "wheel_rotation": s.WheelRotation = int.TryParse(v, out var wr) ? wr : 0; break;
-                case "ffb_mode": s.FfbPhysics = v == "physics"; break;
+                // ffb_model; the older ffb_mode is dropped (every save wrote ffb_mode=game while that was the default).
+                case "ffb_model": s.FfbPhysics = v != "game"; break;
                 case "steer_anim": s.SteerAnim = v == "1"; break;
                 case "steer_linear": s.SteerLinear = v == "1"; break;
                 case "shifter_clutch": s.ShifterClutch = v == "1"; break;
@@ -156,7 +157,7 @@ public sealed class GameSettings
         sb.Append($"max_fps={Math.Clamp(MaxFps, 30, 360)}\nmsaa={Msaa}\nenhance=0\nskip_intro={B(SkipIntro)}\nlow_performance={B(LowPerformance)}\nthread_pinning={B(ThreadPinning)}\nlanguage={Language}\n");
         sb.Append($"anisotropy={(Anisotropy < 0 ? -1 : Math.Clamp(Anisotropy, 0, 16))}\nhide_shader_overlay={B(HideShaderOverlay)}\n");
         sb.Append($"wheel_strength={Math.Clamp(WheelStrength, 0, 100)}\nwheel_spring={Math.Clamp(WheelSpring, 0, 100)}\nwheel_reverse={B(WheelReverse)}\nwheel_rotation={Math.Clamp(WheelRotation, 0, 3600)}\n");
-        sb.Append($"ffb_mode={(FfbPhysics ? "physics" : "game")}\nsteer_anim={B(SteerAnim)}\nsteer_linear={B(SteerLinear)}\nshifter_clutch={B(ShifterClutch)}\ncar_rotation={Math.Clamp(CarRotation, 0, 3600)}\nbike_rotation={Math.Clamp(BikeRotation, 0, 3600)}\n");
+        sb.Append($"ffb_model={(FfbPhysics ? "physics" : "game")}\nsteer_anim={B(SteerAnim)}\nsteer_linear={B(SteerLinear)}\nshifter_clutch={B(ShifterClutch)}\ncar_rotation={Math.Clamp(CarRotation, 0, 3600)}\nbike_rotation={Math.Clamp(BikeRotation, 0, 3600)}\n");
         foreach (var k in FfbKeys) sb.Append($"ffb_{k}={Math.Clamp(Ffb.GetValueOrDefault(k, 100), 0, 200)}\n");
         // The nearest preset to the render scale; FSR 1 on below 100% or with sharpening.
         var quality = Array.IndexOf(QualityScale, QualityScale.MinBy(p => Math.Abs(p - Math.Clamp(RenderScale, 33, 100))));

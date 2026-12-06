@@ -270,12 +270,37 @@ function sourceText(src) {
   return { guid, what, reversed: kind === "a" && s.endsWith("-") }
 }
 
+// The H-shifter's "Clutch to shift" switch, drawn under its group's heading (settings.ini's shifter_clutch).
+let shifterClutch = false
+function drawClutchSwitch() {
+  const b = document.getElementById("shifterClutch")
+  if (!b) return
+  b.classList.toggle("on", shifterClutch)
+  b.setAttribute("aria-checked", shifterClutch)
+}
+function clutchSwitchRow() {
+  const row = el("div", "toggle-row clutch-row")
+  row.dataset.tip = "For the H-shifter only (the paddles shift as always): with a clutch pedal bound, a gear goes in only with the clutch pressed past halfway. Moving the lever without it leaves the car in neutral until you press the clutch. Off: the lever shifts by itself. Applies when the game next starts."
+  const text = el("div", "")
+  text.append(el("div", "toggle-title", "Clutch to shift"), el("div", "toggle-sub", "H-shifter gears go in only with the clutch pressed"))
+  const b = el("button", "switch")
+  b.id = "shifterClutch"
+  b.setAttribute("role", "switch")
+  b.onclick = () => setForce({ shifterClutch: !shifterClutch })
+  row.append(text, b)
+  return row
+}
+
 function drawRows() {
   const root = $("rows")
   root.innerHTML = ""
   const taken = boundKeys()
   for (const t of TARGETS) {
-    if (t.group) { root.append(el("div", "group", t.group)); continue }
+    if (t.group) {
+      root.append(el("div", "group", t.group))
+      if (t.group.startsWith("H-shifter")) { root.append(clutchSwitchRow()); drawClutchSwitch() }
+      continue
+    }
     const row = el("div", "bind-row" + (listen && listen.key === t.key ? " listening" : ""))
     const label = el("div", "")
     label.append(el("div", "what", t.name))
@@ -458,8 +483,8 @@ function drawForce(f) {
     ...[180, 270, 360, 450, 540, 720, 900, 1080].map((d) => option(d, d + "°", f.carRotation)))
   $("carRotation").disabled = !f.steerLinear
   $("steerLinear").value = f.steerLinear ? "1" : "0"
-  $("shifterClutch").classList.toggle("on", !!f.shifterClutch)
-  $("shifterClutch").setAttribute("aria-checked", !!f.shifterClutch)
+  shifterClutch = !!f.shifterClutch
+  drawClutchSwitch()
   $("bikeRotation").replaceChildren(option(0, "As cars", f.bikeRotation),
     ...[90, 120, 150, 180, 210, 240].map((d) => option(d, d + "°", f.bikeRotation)))
   $("steerAnim").classList.toggle("on", !!f.steerAnim)
@@ -537,7 +562,6 @@ $("wheelReverse").onclick = () => setForce({ wheelReverse: !$("wheelReverse").cl
 $("ffbPhysics").onchange = (e) => setForce({ ffbPhysics: e.target.value === "1" })
 $("bikeRotation").onchange = (e) => setForce({ bikeRotation: +e.target.value }, true)
 $("steerAnim").onclick = () => setForce({ steerAnim: !$("steerAnim").classList.contains("on") })
-$("shifterClutch").onclick = () => setForce({ shifterClutch: !$("shifterClutch").classList.contains("on") })
 $("steerLinear").onchange = (e) => setForce({ steerLinear: e.target.value === "1" })
 $("carRotation").onchange = (e) => setForce({ carRotation: +e.target.value }, true)
 
