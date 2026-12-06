@@ -60,6 +60,7 @@
   .chip-b .rev.on { border-color: var(--accent-2); color: var(--accent-2); }
   .default { color: var(--muted); font-size: 12.5px; font-style: italic; }
   .acts { display: flex; gap: 6px; }
+  .clutch-row { margin: 2px 10px 8px; }
   .listen-text { color: var(--accent-2); font-size: 12.5px; }
 </style>
 </head>
@@ -103,8 +104,8 @@
         <label class="field" data-tip="The game's own force feedback is its controller rumble played on the wheel. From the handling, the force comes from the car itself every physics step: the front tyres' grip, slides, the road, the engine. Applies when the game next starts.">
           <span>Force feedback model</span>
           <select id="ffbPhysics">
-            <option value="0">The game's own (rumble)</option>
             <option value="1">From the handling</option>
+            <option value="0">The game's own (rumble)</option>
           </select>
         </label>
         <label class="field" data-tip="How much of your wheel's rotation steers a bike from lock to lock, with a bump stop there (force feedback from the handling). 'As cars' uses the wheel rotation above. Changes apply within a second.">

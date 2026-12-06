@@ -158,7 +158,7 @@ bool FfbPhysicsMode()
 {
     static const bool on = [] {
         const bool physics = FfbSettingPhysics();
-        Log("ffb: %s", physics ? "from the handling (ffb_mode=physics)" : "the game's own (ffb_mode=physics for the handling)");
+        Log("ffb: %s", physics ? "from the handling (ffb_model=physics, the default)" : "the game's own rumble (ffb_model=game)");
         return physics;
     }();
     return on;

@@ -5,8 +5,10 @@
 // running. The switches are read once, at start.
 //
 //   settings.ini     environment            what
-//   ffb_mode         PGR4_FFB               physics: force feedback from the handling; game (default): the game's own
+//   ffb_model        PGR4_FFB               physics (default): force feedback from the handling; game: the game's own
+//                                           rumble (the older ffb_mode key is ignored)
 //   steer_anim       PGR4_STEER_ANIM        1 (input): the on-screen steering wheel follows the player's wheel
+//   shifter_clutch   PGR4_SHIFTER_CLUTCH    1: the H-shifter's gears go in only with the clutch pressed (hooks/driver_inputs.cpp)
 //   steer_linear     PGR4_STEER_LINEAR      1: the front wheels turn with the input at a fixed ratio (hooks/steering_linear.cpp)
 //   ffb_align        PGR4_FFB_ALIGN         cars: the front tyres' aligning torque (weight, the grip limit, understeer)
 //   ffb_oversteer    PGR4_FFB_OVERSTEER     cars: the pull towards opposite lock when the rear slides
@@ -42,3 +44,4 @@ FfbGains FfbCurrentGains();
 bool FfbSettingPhysics();
 bool FfbSettingSteerAnim();
 bool FfbSettingSteerLinear();
+bool FfbSettingShifterClutch();

@@ -56,10 +56,10 @@ public sealed class Bridge
         {
             case "state": return State();
             case "save":
-                a.Deserialize<GameSettings>(Json)!.Save();
+                a.Deserialize<GameSettings>(Json)!.WithControlsFromDisk().Save();
                 return State();
             case "launch":
-                a?["settings"].Deserialize<GameSettings>(Json)?.Save();
+                a?["settings"].Deserialize<GameSettings>(Json)?.WithControlsFromDisk().Save();
                 if (Game.Running) throw new InvalidOperationException("The game is already running.");
                 Game.Launch();
                 return null;

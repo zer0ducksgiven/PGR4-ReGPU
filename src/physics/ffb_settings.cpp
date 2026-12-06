@@ -130,7 +130,9 @@ bool FfbSettingPhysics()
     static const bool on = [] {
         if (const char* v = getenv("PGR4_FFB"); v && *v)
             return _stricmp(v, "physics") == 0;
-        return IniValue(IniText(), "ffb_mode") == "physics";
+        // ffb_model, not the older ffb_mode: every launcher save wrote ffb_mode=game while the game's own was the default,
+        // so with that key nobody would get the new default.
+        return IniValue(IniText(), "ffb_model") != "game";
     }();
     return on;
 }
@@ -141,6 +143,16 @@ bool FfbSettingSteerLinear()
         if (const char* v = getenv("PGR4_STEER_LINEAR"); v && *v)
             return strcmp(v, "1") == 0;
         return IniValue(IniText(), "steer_linear") == "1";
+    }();
+    return on;
+}
+
+bool FfbSettingShifterClutch()
+{
+    static const bool on = [] {
+        if (const char* v = getenv("PGR4_SHIFTER_CLUTCH"); v && *v)
+            return strcmp(v, "1") == 0;
+        return IniValue(IniText(), "shifter_clutch") == "1";
     }();
     return on;
 }
