@@ -84,6 +84,7 @@ struct Device
     int axes = 0, buttons = 0, hats = 0;
     std::vector<int16_t> rest, logged; // each axis at rest (from SDL) and as last logged
     std::vector<bool> down, restKnown; // restKnown: the axis has reported a value, so rest is real
+    std::vector<bool> quiet, restMoved; // for the log: not reported after 3 s; rest moved out after it was known
     uint64_t opened = 0;
     // A known wheel or a pedal set, shifter or handbrake (input/wheel_devices.h), by USB id or else by name.
     const wheel_devices::WheelModel* model = nullptr;
@@ -91,22 +92,45 @@ struct Device
     wheel_devices::Role role = wheel_devices::Role::Unknown;
 };
 
-// SDL reports every axis as 0 until the device's first report arrives (a G29's released pedals
-// then read 32767, a second after it opens), so an open-time rest of 0 made released pedals look
-// pressed. Rest follows each axis until it reports something, or for three seconds.
+// SDL reports every axis as 0 until the device's first report arrives, so an open-time rest of 0 made released
+// pedals look pressed. A G29 reports a second after it opens; a Fanatec base in PC mode only once something on it
+// changes, which can be 5 s or more (#73). So rest follows each axis until it reports something, however long that
+// takes; an axis that never does rests at 0, as unused axes do.
+// A pedal rests at an end of its range, but its first report can come with it pressed: a foot on it at launch, or the
+// press that made a Fanatec base report at all. Its rest then moves out to the end as it's released, so it doesn't
+// stay partly pressed. Axes that rest near the middle (steering, a combined pedal axis) are left alone, and so is a
+// pedal pressed past the middle when it first reported.
 void SettleRest(Device& dev)
 {
+    const bool late = SDL_GetTicks() - dev.opened > 3000;
     for (int i = 0; i < dev.axes; i++)
     {
-        if (dev.restKnown[i])
-            continue;
         const int16_t v = SDL_GetJoystickAxis(dev.joystick, i);
-        dev.rest[i] = v;
-        if (v != 0 || SDL_GetTicks() - dev.opened > 3000)
+        if (!dev.restKnown[i])
         {
-            dev.restKnown[i] = true;
-            dev.logged[i] = v;
-            Log("wheel: %s axis %d rests at %d", dev.name.c_str(), i, v);
+            dev.rest[i] = v;
+            if (v != 0)
+            {
+                dev.restKnown[i] = true;
+                dev.logged[i] = v;
+                Log("wheel: %s axis %d rests at %d%s", dev.name.c_str(), i, v, late ? " (reported late)" : "");
+            }
+            else if (late && !dev.quiet[i])
+            {
+                dev.quiet[i] = true;
+                Log("wheel: %s axis %d still reads 0 (unused, or not reported yet: its rest is taken when it moves)", dev.name.c_str(), i);
+            }
+            continue;
+        }
+        const int r = dev.rest[i];
+        if (std::abs(r) > 4096 && (v > 0) == (r > 0) && std::abs(v) > std::abs(r) + 256)
+        {
+            dev.rest[i] = v;
+            if (!dev.restMoved[i])
+            {
+                dev.restMoved[i] = true;
+                Log("wheel: %s axis %d was off its rest when it first reported (at %d); its rest moves out", dev.name.c_str(), i, r);
+            }
         }
     }
 }
@@ -735,6 +759,8 @@ void Added(Driver& d, SDL_JoystickID id)
     dev.logged = dev.rest;
     dev.opened = SDL_GetTicks();
     dev.restKnown.assign(std::max(dev.axes, 0), false);
+    dev.quiet.assign(std::max(dev.axes, 0), false);
+    dev.restMoved.assign(std::max(dev.axes, 0), false);
     dev.down.assign(std::max(dev.buttons, 0), false);
     const bool haptic = SDL_IsJoystickHaptic(dev.joystick);
     std::string rests;
