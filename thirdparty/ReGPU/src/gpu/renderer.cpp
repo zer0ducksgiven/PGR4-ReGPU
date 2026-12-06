@@ -12790,9 +12790,10 @@ void RendererOnSwapImpl(uint64_t frameNumber, uint32_t frontBuffer)
     if (g_occlusionOpen)
         EndOcclusionQuery();
     // The frame's occlusion counts, in one copy (ResolveOcclusion): every query in the range has ended,
-    // in this list or one executed before it.
+    // in this list or one executed before it. (g_r.frame has already moved on to the next frame above:
+    // comparing with it skipped the copy, and every real query read back 0, a light flare never shown.)
     static LiveSwitch resolveEach("REGPU_RESOLVE_EACH_QUERY");
-    if (!resolveEach && g_occlusionHeap && g_occlusionFrame == g_r.frame && g_occlusionCount > 0)
+    if (!resolveEach && g_occlusionHeap && g_occlusionFrame + 1 == g_r.frame && g_occlusionCount > 0)
     {
         const UINT first = g_r.frameIndex * kOcclusionPerFrame;
         C().list->ResolveQueryData(g_occlusionHeap.Get(), D3D12_QUERY_TYPE_OCCLUSION, first, g_occlusionCount, g_occlusionReadback.Get(), UINT64(first) * 8);

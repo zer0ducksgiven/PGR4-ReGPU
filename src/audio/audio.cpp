@@ -77,7 +77,18 @@ struct Output : IXAudio2VoiceCallback
             return;
         }
         ok = true;
-        Log("audio: output 5.1 float at %u Hz", kRate);
+        XAUDIO2_VOICE_DETAILS md{};
+        master->GetVoiceDetails(&md);
+        Log("audio: output 5.1 float at %u Hz, device %u channels at %u Hz", kRate, md.InputChannels, md.InputSampleRate);
+        if (md.InputChannels <= 8)
+        {
+            // How Windows folds the 5.1 mix into the device's channels (a sum over 1 can clip).
+            float m[8 * kChannels] = {};
+            voice->GetOutputMatrix(master, kChannels, md.InputChannels, m);
+            for (uint32_t o = 0; o < md.InputChannels; o++)
+                Log("audio:   out %u = %.3f FL %.3f FR %.3f C %.3f LFE %.3f BL %.3f BR", o, m[o * kChannels], m[o * kChannels + 1], m[o * kChannels + 2],
+                    m[o * kChannels + 3], m[o * kChannels + 4], m[o * kChannels + 5]);
+        }
     }
 
     // One title frame: planar big-endian floats to interleaved host floats.
