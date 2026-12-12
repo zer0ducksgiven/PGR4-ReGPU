@@ -97,6 +97,11 @@ void GpuStart()
     for (const char* name : { "REGPU_DIRECT_DYNAMIC_INDICES", "REGPU_UPLOAD_SAMPLED", "REGPU_DYNAMIC_EXPIRE", "REGPU_LEAN_FETCH" })
         if (!getenv(name))
             _putenv_s(name, "1");
+    // The title presents only on a vblank, and those come at twice the frame cap: with the cap at 60, a PC just short of
+    // 60 fps was held at 40. Faster ones while it falls short (FX-8350 on four cores, 1080p main menu: 50.5 fps uncapped,
+    // 40.0 capped without this, about 50 with it). 0: off.
+    if (!getenv("REGPU_LATE_VBLANK_HZ"))
+        _putenv_s("REGPU_LATE_VBLANK_HZ", "480");
     // The command processor is PGR4's limit (one thread, ~2600 draws a frame; the game's Present waits for
     // it). Early fences let the title's frame overlap the host GPU, and draw workers translate the long
     // segments between resolves (the race scene: ~1500 draws) on three more threads, in four pieces.

@@ -61,6 +61,7 @@ void PresentSwap(uint64_t frame, uint32_t frontBuffer); // command processor thr
 void PaceSwap(uint64_t frame);                           // the thread that swaps
 
 std::atomic<int64_t> g_vblankUs{ 0 }; // vblank period set by the host (0: ReGPU's own)
+std::atomic<bool> g_belowCap{ false }; // the title is short of the frame cap (PaceSwap)
 
 struct Gpu
 {
@@ -1792,7 +1793,15 @@ void VblankLoop()
         const int64_t defaultUs = int64_t(1000000 / hz);
         // A host that owns the video mode (driver::SetRefreshRate) sets the rate instead.
         const int64_t hostUs = g_vblankUs.load(std::memory_order_relaxed);
-        next += std::chrono::microseconds(hostUs ? hostUs : defaultUs);
+        // REGPU_LATE_VBLANK_HZ=n: at least that rate while the title falls short of the cap, for one that presents
+        // only on a vblank. At the 120 Hz of a 60 fps cap a frame a little over 16.7 ms waits for the next one, 25 ms
+        // after the last: 40 fps, however little it missed by. Back to the steady rate once the cap is held (the
+        // faster one shook a steady 60 fps: 6% of frames over 20 ms).
+        static const char* lateEnv = getenv("REGPU_LATE_VBLANK_HZ");
+        static const int64_t lateUs = lateEnv && atoi(lateEnv) > 0 ? int64_t(1000000 / std::clamp(atoi(lateEnv), 120, 1000)) : 0;
+        const bool late = lateUs && !fixedHz && g_belowCap.load(std::memory_order_relaxed);
+        const int64_t periodUs = hostUs ? hostUs : late ? std::min(lateUs, defaultUs) : defaultUs;
+        next += std::chrono::microseconds(periodUs);
         static LiveSwitch coarse("REGPU_COARSE_SLEEP"); // A/B: the old 1 ms sleeps
         if (coarse)
             std::this_thread::sleep_until(next);
@@ -1920,6 +1929,18 @@ void PaceSwap(uint64_t frame)
                 PreciseSleepUntil(next, 300);
         }
         next = std::max(next, now) + std::chrono::microseconds(minFrameUs);
+    }
+    // Short of the cap: 15 frames 5% slower than it on average. Holding it again: 60 frames within 1.5%.
+    static auto windowStart = Clock::now();
+    static int windowFrames = 0;
+    const bool below = g_belowCap.load(std::memory_order_relaxed);
+    if (++windowFrames >= (below ? 60 : 15))
+    {
+        const auto end = Clock::now();
+        const double averageUs = std::chrono::duration<double, std::micro>(end - windowStart).count() / windowFrames;
+        g_belowCap.store(averageUs > double(minFrameUs) * (below ? 1.015 : 1.05), std::memory_order_relaxed);
+        windowStart = end;
+        windowFrames = 0;
     }
 }
 }
