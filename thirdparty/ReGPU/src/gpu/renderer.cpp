@@ -2678,6 +2678,297 @@ void WaitFenceValue(UINT64 value, DWORD timeoutMs)
             (unsigned long long)g_r.fence->GetCompletedValue());
 }
 
+// Static vertex and index buffers kept in video memory. The Xenos reads them from memory it shares with the
+// CPU; read in place, a PC's GPU fetches them over the PCIe bus for every draw of every frame (PGR4's race grid:
+// ~55 MB a frame, 54 fps against 63 with them here, GTX 970 at 1080p). A buffer DynamicBuffer calls unchanging is
+// copied here, at the same offset as in guest physical memory, and the shaders' view of guest memory (t1) is
+// this buffer instead. It is a reserved resource: only the 64 KB tiles holding such buffers have memory, up to
+// REGPU_VERTEX_MIRROR_MB (192). When those run out, buffers not drawn for 300 frames make room; if that is not
+// enough, everything is read in place again for 1800 frames. REGPU_NO_VERTEX_MIRROR=1: always in place (live).
+struct VertexMirror
+{
+    static constexpr UINT kTile = 64 << 10, kHeapTiles = 256;
+    static constexpr uint32_t kNoTile = ~0u;
+    struct Range
+    {
+        uint64_t hash = 0, frame = ~0ull, dynamicUntil = 0;
+        uint64_t used = 0, nextTry = 0;
+        uint64_t full = 0; // hash of every byte, as of the last copy (or the last try)
+        uint32_t address = 0, bytes = 0, strikes = 0, uses = 0, nextUse = 0; // uses: frames it was drawn in
+        bool mirrored = false, pending = false, listed = false;
+    };
+    ComPtr<ID3D12Resource> buffer;
+    std::vector<ComPtr<ID3D12Heap>> heaps;
+    std::vector<uint32_t> tiles; // each tile's place in the heaps, or kNoTile
+    std::vector<uint32_t> free;
+    bool on = false, failed = false;
+    uint64_t offUntil = 0;
+    std::vector<Range*> pending, ranges; // (Ranges live in DynamicBuffer's map: their addresses are stable)
+    size_t check = 0, trace = 0;
+} g_mirror;
+
+// DynamicBuffer's content checks are sampled (a dword in 256 bytes), and only every 16th frame once a buffer is
+// quiet. Read in place, a write they miss shows at once; a copy would stay stale (PGR4's menu: 320 KB buffers partly
+// rewritten). So a buffer is mirrored once its whole content stayed the same for 16 uses, and this thread
+// goes on hashing the mirrored ones in turn; one that changes is copied every frame from then on.
+namespace mirrorcheck
+{
+struct Job
+{
+    VertexMirror::Range* range;
+    uint32_t address, bytes;
+    uint64_t full;
+    bool changed;
+};
+std::mutex g_mutex;
+std::condition_variable g_wake;
+std::vector<Job> g_jobs;
+std::atomic<bool> g_busy{ false }; // the jobs are the thread's until it clears this
+
+void Post()
+{
+    static std::once_flag started;
+    std::call_once(started, [] {
+        std::thread([] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            for (;;)
+            {
+                {
+                    std::unique_lock lock(g_mutex);
+                    g_wake.wait(lock, [] { return g_busy.load(); });
+                }
+                for (Job& j : g_jobs)
+                    j.changed = FullHash(GuestPtr<uint8_t>(GpuPhysToGuest(j.address)), j.bytes) != j.full;
+                g_busy.store(false, std::memory_order_release);
+            }
+        }).detach();
+    });
+    {
+        std::lock_guard lock(g_mutex);
+        g_busy = true;
+    }
+    g_wake.notify_one();
+}
+}
+
+void CreateVertexMirror()
+{
+    VertexMirror& m = g_mirror;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+    g_r.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    g_r.device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch));
+    m.failed = true;
+    if (arch.UMA || options.TiledResourcesTier == D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED)
+    {
+        Log("renderer: static geometry is read in place (%s)", arch.UMA ? "the GPU shares the CPU's memory" : "no tiled resources");
+        return;
+    }
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = g_r.physical->GetDesc().Width;
+    bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    const HRESULT hr = g_r.device->CreateReservedResource(&bd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m.buffer));
+    if (FAILED(hr))
+    {
+        Log("renderer: static geometry is read in place (reserving its buffer failed %08X)", unsigned(hr));
+        return;
+    }
+    m.tiles.assign(size_t((bd.Width + VertexMirror::kTile - 1) / VertexMirror::kTile), VertexMirror::kNoTile);
+    m.failed = false;
+    Log("renderer: static geometry is kept in video memory");
+}
+
+// Gives every tile of a range memory. False: there is none left.
+bool MapMirrorTiles(uint32_t first, uint32_t last)
+{
+    VertexMirror& m = g_mirror;
+    static const size_t maxHeaps = [] {
+        const char* e = getenv("REGPU_VERTEX_MIRROR_MB");
+        return size_t(std::clamp(e ? atoi(e) : 192, 16, 512)) / 16;
+    }();
+    size_t need = 0;
+    for (uint32_t t = first; t <= last; t++)
+        need += m.tiles[t] == VertexMirror::kNoTile;
+    while (m.free.size() < need && m.heaps.size() < maxHeaps)
+    {
+        D3D12_HEAP_DESC hd{};
+        hd.SizeInBytes = UINT64(VertexMirror::kTile) * VertexMirror::kHeapTiles;
+        hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+        ComPtr<ID3D12Heap> heap;
+        if (FAILED(g_r.device->CreateHeap(&hd, IID_PPV_ARGS(&heap))))
+            break;
+        const uint32_t base = uint32_t(m.heaps.size()) * VertexMirror::kHeapTiles;
+        for (uint32_t i = VertexMirror::kHeapTiles; i--;)
+            m.free.push_back(base + i);
+        m.heaps.push_back(std::move(heap));
+    }
+    if (m.free.size() < need)
+    {
+        // Memory of buffers no longer drawn. (8 frames for one that has started changing: frames in flight read it.)
+        std::vector<bool> live(m.tiles.size());
+        std::erase_if(m.ranges, [&](VertexMirror::Range* r) {
+            if (r->used + (r->mirrored ? 300 : 8) < g_r.frame)
+            {
+                r->mirrored = r->listed = false;
+                return true;
+            }
+            for (uint32_t t = r->address / VertexMirror::kTile, e = (r->address + r->bytes - 1) / VertexMirror::kTile; t <= e; t++)
+                live[t] = true;
+            return false;
+        });
+        for (size_t t = 0; t < m.tiles.size(); t++)
+            if (m.tiles[t] != VertexMirror::kNoTile && !live[t] && (t < first || t > last))
+            {
+                m.free.push_back(m.tiles[t]);
+                m.tiles[t] = VertexMirror::kNoTile;
+            }
+        if (m.free.size() < need)
+            return false;
+    }
+    for (uint32_t t = first; t <= last;)
+    {
+        if (m.tiles[t] != VertexMirror::kNoTile)
+        {
+            t++;
+            continue;
+        }
+        const uint32_t start = t, place = m.free.back();
+        UINT count = 0;
+        do
+        {
+            m.tiles[t++] = m.free.back();
+            m.free.pop_back();
+            count++;
+        } while (t <= last && m.tiles[t] == VertexMirror::kNoTile && !m.free.empty() && m.free.back() == place + count &&
+                 m.free.back() / VertexMirror::kHeapTiles == place / VertexMirror::kHeapTiles);
+        const D3D12_TILED_RESOURCE_COORDINATE at{ start, 0, 0, 0 };
+        const D3D12_TILE_REGION_SIZE size{ count, FALSE, 0, 0, 0 };
+        const D3D12_TILE_RANGE_FLAGS flags = D3D12_TILE_RANGE_FLAG_NONE;
+        const UINT offset = place % VertexMirror::kHeapTiles;
+        g_r.queue->UpdateTileMappings(m.buffer.Get(), 1, &at, &size, m.heaps[place / VertexMirror::kHeapTiles].Get(), 1, &flags, &offset, &count,
+                                      D3D12_TILE_MAPPING_FLAG_NONE);
+    }
+    return true;
+}
+
+// At a frame's start, no draw worker running: copies what the last frame asked for.
+void UpdateVertexMirror()
+{
+    static LiveSwitch never("REGPU_NO_VERTEX_MIRROR"), trace("REGPU_TRACE_MIRROR");
+    VertexMirror& m = g_mirror;
+    if (!never && !m.buffer && !m.failed)
+        CreateVertexMirror();
+    m.on = !never && m.buffer && g_r.frame >= m.offUntil;
+    if (!m.on)
+        return;
+    const uint32_t width = uint32_t(g_r.physical->GetDesc().Width);
+    UINT64 budget = 16ull << 20;
+    bool any = false;
+    // What the checking thread found since the last frame.
+    const bool idle = !mirrorcheck::g_busy.load(std::memory_order_acquire);
+    if (idle)
+    {
+        for (const mirrorcheck::Job& j : mirrorcheck::g_jobs)
+            if (j.changed && j.range->mirrored && j.range->full == j.full)
+            {
+                j.range->mirrored = false;
+                j.range->dynamicUntil = ~0ull;
+            }
+        mirrorcheck::g_jobs.clear();
+    }
+    size_t done = 0;
+    for (; done < m.pending.size() && budget; done++)
+    {
+        VertexMirror::Range* r = m.pending[done];
+        r->pending = false;
+        if (g_r.frame <= r->dynamicUntil || !r->bytes)
+            continue;
+        budget -= std::min<UINT64>(budget, r->bytes);
+        const uint64_t full = FullHash(GuestPtr<uint8_t>(GpuPhysToGuest(r->address)), r->bytes);
+        if (full != r->full || !r->strikes)
+        {
+            // (The first try only notes the content.)
+            r->full = full;
+            r->nextTry = g_r.frame + 16;
+            r->nextUse = r->uses + 16; // (one of several used in turn is seen changing only over that many uses)
+            if (++r->strikes > 4)
+            {
+                r->dynamicUntil = g_r.frame + 600;
+                r->strikes = 0;
+            }
+            continue;
+        }
+        if (!MapMirrorTiles(r->address / VertexMirror::kTile, (std::min(r->address + r->bytes, width) - 1) / VertexMirror::kTile))
+        {
+            Log("renderer: static geometry needs more than %zu MB of video memory: read in place for now", m.heaps.size() * 16);
+            m.offUntil = g_r.frame + 1800;
+            m.on = false;
+            for (VertexMirror::Range* p : m.pending)
+                p->pending = false;
+            m.pending.clear();
+            break;
+        }
+        const uint32_t first = r->address & ~3u, end = (r->address + r->bytes + 3) & ~3u;
+        C().list->CopyBufferRegion(m.buffer.Get(), first, g_r.physical.Get(), first, end - first);
+        // A buffer the title has since put this one over loses its copy. Its own check can't tell: the same
+        // mesh loaded back to the same place matches again (PGR4's car, from the menu to the race: exploded).
+        // One still drawn has the same bytes where they overlap: this one's content has been steady for 16 frames.
+        for (VertexMirror::Range* o : m.ranges)
+            if (o->mirrored && o != r && o->used + 8 < g_r.frame && o->address < end && first < o->address + o->bytes)
+                o->mirrored = false;
+        any = r->mirrored = true;
+        if (!r->listed)
+            m.ranges.push_back(r);
+        r->listed = true;
+    }
+    if (m.on)
+        m.pending.erase(m.pending.begin(), m.pending.begin() + done);
+    auto inUse = [&](const VertexMirror::Range* r) { return r->mirrored && r->used + 8 >= g_r.frame; };
+    if (m.on && idle)
+    {
+        UINT64 bytes = 0;
+        for (size_t n = m.ranges.size(); n && bytes < (4ull << 20); n--)
+        {
+            m.check = m.check + 1 < m.ranges.size() ? m.check + 1 : 0;
+            if (VertexMirror::Range* r = m.ranges[m.check]; inUse(r))
+            {
+                mirrorcheck::g_jobs.push_back({ r, r->address, r->bytes, r->full, false });
+                bytes += r->bytes;
+            }
+        }
+        if (bytes)
+            mirrorcheck::Post();
+    }
+    // REGPU_TRACE_MIRROR=1: the same check here, slowly, logging each buffer drawn from a stale copy.
+    for (size_t n = trace && m.on ? std::min<size_t>(m.ranges.size(), 200) : 0; n; n--)
+    {
+        m.trace = m.trace + 1 < m.ranges.size() ? m.trace + 1 : 0;
+        VertexMirror::Range* r = m.ranges[m.trace];
+        static std::unordered_map<uint64_t, uint32_t> stale;
+        if (r->mirrored && r->used + 1 >= g_r.frame && FullHash(GuestPtr<uint8_t>(GpuPhysToGuest(r->address)), r->bytes) != r->full)
+            if (const uint32_t times = ++stale[uint64_t(r->address) << 32 | r->bytes]; times == 1 || times == 10 || times == 100)
+                Log("mirror: %08X %u bytes is stale (%u times, frame %llu)", r->address, r->bytes, times, (unsigned long long)g_r.frame);
+    }
+    if (any)
+    {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition = { m.buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST,
+                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE };
+        C().list->ResourceBarrier(1, &b);
+    }
+    static size_t logged = 0;
+    if (m.heaps.size() > logged)
+    {
+        logged = m.heaps.size();
+        Log("renderer: static geometry in video memory: %zu buffers, %zu MB", m.ranges.size(), logged * 16);
+    }
+}
+
 void BeginFrameIfNeeded()
 {
     if (g_r.listOpen)
@@ -2896,7 +3187,8 @@ void BeginFrameIfNeeded()
         if (g_r.physical)
         {
             raw.Buffer.NumElements = UINT(g_r.physical->GetDesc().Width / 4);
-            g_r.device->CreateShaderResourceView(g_r.physical.Get(), &raw, Cpu(g_r.srvHeap.Get(), f.descriptorBase + 1, g_r.srvStride));
+            UpdateVertexMirror();
+            g_r.device->CreateShaderResourceView(g_mirror.on ? g_mirror.buffer.Get() : g_r.physical.Get(), &raw, Cpu(g_r.srvHeap.Get(), f.descriptorBase + 1, g_r.srvStride));
         }
         else
             g_r.device->CreateShaderResourceView(f.ring.Get(), &raw, Cpu(g_r.srvHeap.Get(), f.descriptorBase + 1, g_r.srvStride));
@@ -3003,12 +3295,9 @@ struct FrameEnv
 bool DynamicBuffer(uint32_t address, uint32_t bytes)
 {
     static LiveSwitch keepDirect("REGPU_DIRECT_DYNAMIC");
-    if (keepDirect)
+    if (keepDirect && !g_mirror.on)
         return false;
-    struct Seen
-    {
-        uint64_t hash = 0, frame = ~0ull, dynamicUntil = 0;
-    };
+    using Seen = VertexMirror::Range;
     // The answer holds for the rest of the frame once a buffer is checked in it: each thread keeps this
     // frame's answers (a map lookup and a lock per vertex fetch per draw otherwise).
     const uint64_t key = uint64_t(address) << 32 | bytes;
@@ -3052,7 +3341,10 @@ bool DynamicBuffer(uint32_t address, uint32_t bytes)
         // vertices on the marks). REGPU_DYNAMIC_EXPIRE=1: back to in place after 120 quiet frames, as before.
         static LiveSwitch expire("REGPU_DYNAMIC_EXPIRE");
         if (s->frame != ~0ull && hash != s->hash)
-            s->dynamicUntil = expire ? g_r.frame + 120 : ~0ull;
+        {
+            s->dynamicUntil = std::max(s->dynamicUntil, expire ? g_r.frame + 120 : ~0ull); // (~0 from the mirror's check stays)
+            s->mirrored = false;
+        }
         // A buffer seen for the first time is copied until it has stayed the same for 16 frames: with
         // early fences the title may rewrite it before the host GPU reads it, and ring-style buffers (FH1's
         // minimap blocks, skid marks, particles) keep appearing at new addresses and sizes, so read in place
@@ -3085,8 +3377,25 @@ bool DynamicBuffer(uint32_t address, uint32_t bytes)
             Log("dynamic: %u of %u large buffers copied, %llu KB", n, total, (unsigned long long)(bytesTotal >> 10));
         }
     }
-    const bool dynamic = g_r.frame <= s->dynamicUntil;
-    if (s->frame == g_r.frame)
+    bool dynamic = g_r.frame <= s->dynamicUntil;
+    if (g_mirror.on && !dynamic)
+    {
+        if (s->used != g_r.frame)
+            s->uses++;
+        s->used = g_r.frame;
+        if (!s->mirrored)
+        {
+            dynamic = true; // copied until the mirror has it (the next frame's start)
+            if (!s->pending && g_r.frame >= s->nextTry && s->uses >= s->nextUse && uint64_t(address & 0x1FFFFFFF) + bytes <= 0x20000000)
+            {
+                s->pending = true;
+                s->address = address & 0x1FFFFFFF;
+                s->bytes = bytes;
+                g_mirror.pending.push_back(s);
+            }
+        }
+    }
+    if (s->frame == g_r.frame || g_mirror.on)
         answered.Put(key, g_r.frame, dynamic);
     return dynamic;
 }
@@ -4567,6 +4876,11 @@ std::string NoKillVariant(const std::string& hlsl)
         return {};
     std::string h = hlsl;
     h.erase(a, b + end.size() - a);
+    // The alpha-to-mask dither discards too, and these draws have it off: left in, the variant still "may
+    // discard" and lost the early depth write it exists for. REGPU_KEEP_MASK_DISCARD=1: left in, as before.
+    static const bool keepMask = getenv("REGPU_KEEP_MASK_DISCARD") != nullptr;
+    if (const size_t m = h.find("    if (pinfo.z & 64u) {", a); !keepMask && m != std::string::npos)
+        h.erase(m, h.find('\n', m) + 1 - m);
     return h;
 }
 
@@ -11314,6 +11628,11 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
         }
         ti[1] = fetch.Width();
         ti[2] = fetch.Height();
+        // Nothing for the shader to do but sample (hlsl.cpp, REGPU_PLAIN_TEXTURES): x only a filter and an anisotropy,
+        // no swizzle or the plain one, the whole image. Bit 31 of the width.
+        if (PlainTextures() && !cube && !volume && !(ti[0] & ~0x00700003u) && (!(ti[3] >> 31) || ((ti[3] >> 8) & 0xFFF) == 0x688) && tb[2] == 1.0f &&
+            tb[3] == 1.0f && ti[1] && ti[2])
+            ti[1] |= 1u << 31;
         memcpy(memo.fetch, fetch.dwords, sizeof(memo.fetch));
         memo.frame = g_r.frame;
         memo.epoch = g_resolveEpoch;

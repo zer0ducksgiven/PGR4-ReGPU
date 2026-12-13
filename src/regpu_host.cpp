@@ -94,7 +94,10 @@ void GpuStart()
     // `regpuctl switch NAME 0` gives ReGPU's default.
     // REGPU_LEAN_FETCH (one sample per 2D pixel fetch, through a sampler table) is +1 fps there, the
     // race grid unchanged; REGPU_DRAW_THREAD is -7 fps on the FX, so it stays off.
-    for (const char* name : { "REGPU_DIRECT_DYNAMIC_INDICES", "REGPU_UPLOAD_SAMPLED", "REGPU_DYNAMIC_EXPIRE", "REGPU_LEAN_FETCH" })
+    // REGPU_PLAIN_TEXTURES (a texture with nothing special in its fetch constant is only sampled) and REGPU_FINITE_MUL
+    // (pixel shaders multiply plainly): 47.5 -> 55.4 fps together there at 1080p, where the GPU is the limit (=0: off).
+    for (const char* name : { "REGPU_DIRECT_DYNAMIC_INDICES", "REGPU_UPLOAD_SAMPLED", "REGPU_DYNAMIC_EXPIRE", "REGPU_LEAN_FETCH",
+                              "REGPU_PLAIN_TEXTURES", "REGPU_FINITE_MUL" })
         if (!getenv(name))
             _putenv_s(name, "1");
     // The title presents only on a vblank, and those come at twice the frame cap: with the cap at 60, a PC just short of

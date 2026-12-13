@@ -5,10 +5,19 @@
 #include "live_switch.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace
 {
 using namespace ucode;
+
+// An option read once: set, and not to 0.
+bool EnvOn(const char* name)
+{
+    const char* e = getenv(name);
+    return e && strcmp(e, "0") != 0;
+}
 
 const char kPreamble[] = R"(
 cbuffer VSConstants : register(b0)
@@ -481,12 +490,25 @@ struct Emitter
         return s;
     }
 
+    // REGPU_FINITE_MUL=1: pixel shaders multiply plainly. The console's 0 * x = 0 only matters when x is infinite or
+    // NaN, and those come from reciprocals, roots, powers and logarithms: EmitAlu keeps their results finite instead
+    // (a compare and a select per component of every multiply, against one clamp on a few instructions).
+    bool FiniteMul() const
+    {
+        static const bool on = EnvOn("REGPU_FINITE_MUL");
+        return on && pixel;
+    }
+    std::string Mul(const std::string& a, const std::string& b) const
+    {
+        return FiniteMul() ? "((" + a + ") * (" + b + "))" : "Mul9(" + a + ", " + b + ")";
+    }
+
     std::string VectorExpr(const Alu& a, const std::string& A, const std::string& B, const std::string& C)
     {
         switch (a.vectorOp)
         {
         case 0: return A + " + " + B;
-        case 1: return "Mul9(" + A + ", " + B + ")";
+        case 1: return Mul(A, B);
         case 2: return "max(" + A + ", " + B + ")";
         case 3: return "min(" + A + ", " + B + ")";
         case 4: return "float4(" + A + " == " + B + ")";
@@ -496,13 +518,13 @@ struct Emitter
         case 8: return "frac(" + A + ")";
         case 9: return "trunc(" + A + ")";
         case 10: return "floor(" + A + ")";
-        case 11: return "Mul9(" + A + ", " + B + ") + " + C;
+        case 11: return Mul(A, B) + " + " + C;
         case 12: return "(" + A + " == 0.0) ? " + B + " : " + C;
         case 13: return "(" + A + " >= 0.0) ? " + B + " : " + C;
         case 14: return "(" + A + " > 0.0) ? " + B + " : " + C;
-        case 15: return "Dot9(" + A + ", " + B + ").xxxx";
-        case 16: return "Dot9(float4((" + A + ").xyz, 0), float4((" + B + ").xyz, 0)).xxxx";
-        case 17: return "(Dot9(float4((" + A + ").xy, 0, 0), float4((" + B + ").xy, 0, 0)) + (" + C + ").x).xxxx";
+        case 15: if (FiniteMul()) return "dot(" + A + ", " + B + ").xxxx"; return "Dot9(" + A + ", " + B + ").xxxx";
+        case 16: if (FiniteMul()) return "dot((" + A + ").xyz, (" + B + ").xyz).xxxx"; return "Dot9(float4((" + A + ").xyz, 0), float4((" + B + ").xyz, 0)).xxxx";
+        case 17: if (FiniteMul()) return "(dot((" + A + ").xy, (" + B + ").xy) + (" + C + ").x).xxxx"; return "(Dot9(float4((" + A + ").xy, 0, 0), float4((" + B + ").xy, 0, 0)) + (" + C + ").x).xxxx";
         case 18: // CUBE: operands are v.zzxy and v.yxzz; result (tc, sc, 2 * major axis, face)
             return "CubeOp(" + A + ", " + B + ")";
         case 19: { std::string t = A; return "max(max(" + t + ".x, " + t + ".y), max(" + t + ".z, " + t + ".w)).xxxx"; }
@@ -522,8 +544,8 @@ struct Emitter
         {
         case 0: return set(A + " + " + B);
         case 1: return set(A + " + ps");
-        case 2: return set("Mul9(" + A + ", " + B + ")");
-        case 3: case 4: return set("Mul9(" + A + ", ps)");
+        case 2: return set(Mul(A, B));
+        case 3: case 4: return set(Mul(A, "ps"));
         case 5: return set("max(" + A + ", " + B + ")");
         case 6: return set("min(" + A + ", " + B + ")");
         case 7: return set("float(" + A + " == 0.0)");
@@ -576,7 +598,7 @@ struct Emitter
             const char* op = a.scalarOp <= 43 ? " * " : (a.scalarOp <= 45 ? " + " : " - ");
             const char* neg = a.src[2].negate ? "-" : "";
             if (a.scalarOp <= 43)
-                return set(std::string("Mul9(") + neg + ca + ", " + neg + tb + ")");
+                return set(Mul(neg + ca, neg + tb));
             static const int negMode = getenv("REGPU_SC_NEG") ? atoi(getenv("REGPU_SC_NEG")) : 0; // 0 both, 1 constant, 2 temp
             const char* negC = negMode == 2 ? "" : neg;
             const char* negT = negMode == 1 ? "" : neg;
@@ -640,6 +662,8 @@ struct Emitter
             body += "v = saturate(v); ";
         if (!scalarKept)
             body += ScalarCode(a) + " ";
+        if (!scalarKept && FiniteMul() && a.scalarOp >= 14 && a.scalarOp <= 22)
+            body += "s = min(max(s, -1e18), 1e18); "; // (max first: a NaN becomes the bound)
         if (a.vectorOp == 29) // MAXAv: a0 from the first operand's W, after the reads
             body += "a0 = clamp(int(floor((" + A + ").w + 0.5)), -256, 255); ";
         if (a.scalarClamp)
@@ -1267,6 +1291,7 @@ float4 TFetch2D(uint slot, float3 coord, bool denorm, float bias, float2 texel)
         return TFetch(slot, coord, denorm, false, bias, texel);
     const uint info = tinfo[slot].x;
     float2 uv = coord.xy;
+//PLAIN
     const float2 texelSize = float2(max(tinfo[slot].yz & 0xFFFFu, uint2(1, 1)));
     if (denorm) uv = (uv + texel) / texelSize;
     else uv += texel / texelSize;
@@ -1303,10 +1328,27 @@ float4 TFetch2D(uint slot, float3 coord, bool denorm, float bias, float2 texel)
 }
 )";
 
+// REGPU_PLAIN_TEXTURES=1 (with REGPU_LEAN_FETCH): most textures need none of the fetch constant's extras (mirrored or
+// border modes, one axis clamped, exponent, gamma, a swizzle left to the shader, an image inside a wider one): the
+// renderer marks those (tinfo.y bit 31) and one uniform branch skips the lot.
+const char kPlainTexture[] = R"(    [branch] if (tinfo[slot].y >> 31)
+    {
+        const float2 rcpSize = 1.0 / float2(tinfo[slot].yz & 0xFFFFu);
+        const uint m = info & 3u, n = (info >> 20) & 7u;
+        return gtex[asuint(tbias[slot].y)].SampleBias(gsamp[m != 0u ? m : (n != 0u ? n + 3u : 0u)], denorm ? (uv + texel) * rcpSize : uv + texel * rcpSize, bias);
+    }
+)";
+
 std::string Preamble()
 {
     std::string h = kPreamble;
-    return LeanFetch() ? h + kLeanFetch : h;
+    if (!LeanFetch())
+        return h;
+    h += kLeanFetch;
+    const std::string mark = "//PLAIN\n";
+    const size_t at = h.find(mark);
+    h.replace(at, mark.size(), PlainTextures() ? kPlainTexture : "");
+    return h;
 }
 } // namespace
 
@@ -1315,6 +1357,12 @@ bool LeanFetch()
 {
     static const bool lean = getenv("REGPU_LEAN_FETCH") != nullptr;
     return lean;
+}
+
+bool PlainTextures()
+{
+    static const bool plain = LeanFetch() && EnvOn("REGPU_PLAIN_TEXTURES");
+    return plain;
 }
 
 bool BakedVertexFetch()
